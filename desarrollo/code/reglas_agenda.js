@@ -39,7 +39,10 @@ const limpiar = (v) => (v === null || v === undefined ? '' : String(v).trim());
 return [{
   json: {
     accion: limpiar(entrada.accion),
-    telefono: limpiar(entrada.telefono).replace(/\D/g, ''),
+    // Número (solo dígitos) o identificador de usuario de WhatsApp (BSUID), que se deja tal cual.
+    telefono: /^[A-Za-z]{2}\.[A-Za-z0-9]+$/.test(limpiar(entrada.telefono))
+      ? limpiar(entrada.telefono)
+      : limpiar(entrada.telefono).replace(/\D/g, ''),
     nombre: limpiar(entrada.nombre) || limpiar(entrada.nombre_perfil) || 'Cliente',
     fecha: limpiar(entrada.fecha),
     hora: limpiar(entrada.hora),

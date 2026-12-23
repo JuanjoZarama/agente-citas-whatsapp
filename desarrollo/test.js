@@ -5,7 +5,7 @@ const assert = require('assert');
 const { DateTime, Settings } = require('luxon');
 
 const C = (f) => fs.readFileSync(path.join(__dirname, 'code', f), 'utf8');
-const AGENDA = C('_agenda.js');
+const AGENDA = `${C('_servicios.js')}\n${C('_agenda.js')}`;
 
 // "Ahora" fijo: jueves 15 de octubre de 2026, 8:58 a. m. en Bogotá
 const AHORA = DateTime.fromISO('2026-10-15T08:58:00', { zone: 'America/Bogota' }).toMillis();
@@ -93,6 +93,7 @@ test('horarios: excluye ocupados, respeta transparentes y cancelados', () => {
     ev('c', '2026-10-16T14:00:00-05:00', '2026-10-16T15:00:00-05:00', { status: 'cancelled' }),
   ]);
   assert(t.includes('Horarios libres el viernes 2026-10-16: 08:00, 10:00, 11:00, 14:00, 15:00, 16:00, 17:00.'), t);
+  assert(t.includes('En rangos (hora de inicio, cada 60 min): a las 08:00 y de 10:00 a 11:00 y de 14:00 a 17:00.'), t);
 });
 test('horarios: hoy respeta 2 horas de anticipación', () => {
   const t = libres('2026-10-15', []);
@@ -263,4 +264,197 @@ test('contexto: transcripción de Gemini (candidates/parts)', () => {
   assert(contexto(m, { candidates: [] }).texto.includes('no se pudo transcribir'));
 });
 
-console.log(`\n${ok} pruebas OK`);
+// ---------- Usuarios con nombre de usuario de WhatsApp (sin número, con BSUID) ----------
+test('leer: sin número usa el identificador de usuario (BSUID)', () => {
+  const r = run(C('leer_mensaje.js'), {
+    input: [{ messaging_product: 'whatsapp', metadata: { phone_number_id: '111' },
+      contacts: [{ profile: { name: 'Luz', username: 'luz.co' }, user_id: 'CO.13491208655302741918' }],
+      messages: [{ from_user_id: 'CO.13491208655302741918', id: 'w9', type: 'text', text: { body: 'Hola' } }] }],
+  });
+  assert.strictEqual(r[0].json.telefono, 'CO.13491208655302741918');
+});
+test('reglas y recordatorios conservan el BSUID', () => {
+  assert.strictEqual(reglas({ accion: 'x', telefono: 'CO.13491208655302741918' }).telefono, 'CO.13491208655302741918');
+  assert.strictEqual(reglas({ accion: 'x', telefono: '+57 317 512 2212' }).telefono, '573175122212');
+  const r = run(C('preparar_recordatorios.js'), {
+    input: [ev('b', '2026-10-24T09:30:00-05:00', '2026-10-24T10:10:00-05:00', { description: 'Cliente: Luz\nWhatsApp: CO.13491208655302741918' })],
+    nodes: { 'Configuración': [CFG] },
+  });
+  assert.strictEqual(r[0].json.telefono, 'CO.13491208655302741918');
+});
+
+// ---------- YCloud: firma, mensajes, BSUID y ecos ----------
+const crypto = require('crypto');
+async function ycloud(cuerpo, { secreto = 'whsec_prueba', firma, t } = {}) {
+  const crudo = Buffer.from(JSON.stringify(cuerpo));
+  const ts = t || String(Math.floor(Date.now() / 1000));
+  const s = firma || crypto.createHmac('sha256', secreto).update(`${ts}.`).update(crudo).digest('hex');
+  const item = { json: { headers: { 'ycloud-signature': `t=${ts},s=${s}` }, body: JSON.parse(crudo) } };
+  const $ = (n) => ({ first: () => ({ json: { ycloud_webhook_secret: secreto } }) });
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const fn = new AsyncFunction('$input', '$', 'require', C('leer_ycloud.js'));
+  const ctx = { helpers: { getBinaryDataBuffer: async () => crudo } };
+  return fn.call(ctx, { first: () => item, all: () => [item] }, $, require);
+}
+const entrante = (m) => ({ id: 'evt_1', type: 'whatsapp.inbound_message.received', apiVersion: 'v2',
+  whatsappInboundMessage: { id: 'yc_1', wamid: 'wamid.X', wabaId: '1', to: '+573175122212', customerProfile: { name: 'Ana' }, ...m } });
+async function pruebasYCloud() {
+  const t1 = await ycloud(entrante({ from: '+573001234567', type: 'text', text: { body: ' Hola ' } }));
+  assert.deepStrictEqual(t1[0].json, { evento: 'mensaje', telefono: '573001234567', nombre: 'Ana', message_id: 'wamid.X',
+    ycloud_id: 'yc_1', tipo: 'text', texto: 'Hola', media_url: null, media_mime: null, numero_negocio: '+573175122212' });
+  console.log('✓ ycloud: mensaje de texto con firma válida'); ok++;
+  const a = await ycloud(entrante({ from: '+573001234567', type: 'audio', audio: { link: 'https://api.ycloud.com/v2/whatsapp/media/download/m1?sig=x', mime_type: 'audio/ogg; codecs=opus' } }));
+  assert.strictEqual(a[0].json.media_url, 'https://api.ycloud.com/v2/whatsapp/media/download/m1?sig=x');
+  assert.strictEqual(a[0].json.tipo, 'audio');
+  console.log('✓ ycloud: nota de voz con enlace de descarga'); ok++;
+  const u = await ycloud(entrante({ fromUserId: 'CO.1349120865530274', type: 'text', text: { body: 'Hola' } }));
+  assert.strictEqual(u[0].json.telefono, 'CO.1349120865530274');
+  console.log('✓ ycloud: usuario sin número usa su BSUID'); ok++;
+  assert.deepStrictEqual(await ycloud(entrante({ from: '+57300', type: 'text', text: { body: 'x' } }), { firma: 'a'.repeat(64) }), []);
+  assert.deepStrictEqual(await ycloud(entrante({ from: '+57300', type: 'text', text: { body: 'x' } }), { t: '1000' }), []);
+  console.log('✓ ycloud: firma falsa o vieja se descarta'); ok++;
+  const e1 = await ycloud({ id: 'evt_2', type: 'whatsapp.smb.message.echoes', whatsappMessage: { to: '+57 300 123 4567', type: 'text', text: { body: 'Hola, soy Valu' } } });
+  assert.deepStrictEqual(e1[0].json, { evento: 'eco', telefono: '573001234567' });
+  const e2 = await ycloud({ id: 'evt_3', type: 'whatsapp.echo_message.created', whatsappMessage: { recipientUserId: 'CO.99' } });
+  assert.strictEqual(e2[0].json.telefono, 'CO.99');
+  console.log('✓ ycloud: eco de la app (coexistencia) pausa a esa clienta'); ok++;
+  assert.deepStrictEqual(await ycloud({ id: 'evt_4', type: 'whatsapp.message.updated', whatsappMessage: { status: 'read' } }), []);
+  console.log('✓ ycloud: estados de entrega se ignoran'); ok++;
+}
+
+// ---------- Servicios con duración propia (formato lista) ----------
+const SERVICIOS = JSON.stringify([
+  { nombre: 'Lifting de pestañas', duracion_min: 40 },
+  { nombre: 'Micropigmentación de cejas', duracion_min: 120 },
+  { nombre: 'Micropigmentación de labios', duracion_min: 120 },
+  { nombre: 'Depilación de cejas + diseño', duracion_min: 15 },
+]);
+const CFG2 = { ...CFG, servicios: SERVICIOS, intervalo_min: 30, duracion_min: 60 };
+const SERV = C('_servicios.js');
+const AGENDA2 = AGENDA;
+const resolver = (texto) => run(`${SERV}\nreturn [{ json: resolverServicio(${JSON.stringify(texto)}) }];`, { nodes: { 'Configuración': [CFG2] } })[0].json;
+test('servicios: exacto, sin tildes, parcial y ambiguo', () => {
+  assert.strictEqual(resolver('Lifting de pestañas').servicio.duracion, 40);
+  assert.strictEqual(resolver('lifting de pestanas').servicio.nombre, 'Lifting de pestañas');
+  assert.strictEqual(resolver('lifting').servicio.nombre, 'Lifting de pestañas');
+  assert.strictEqual(resolver('micropigmentacion labios').servicio.nombre, 'Micropigmentación de labios');
+  const amb = resolver('micropigmentación');
+  assert.strictEqual(amb.servicio, null);
+  assert.strictEqual(amb.candidatos.length, 2);
+  assert.strictEqual(resolver('uñas').servicio, null);
+  assert.strictEqual(resolver('').servicio, null);
+});
+const rango2 = (fecha, servicio) => run(`${SERV}\n${C('rango_busqueda.js')}`, {
+  nodes: { 'Configuración': [CFG2], 'Reglas de agenda': [reglas({ accion: 'disponibilidad', fecha, servicio }, CFG2)] },
+})[0].json;
+const libres2 = (fecha, servicio, eventos = []) => run(`${AGENDA2}\n${C('horarios_libres.js')}`, {
+  input: eventos.length ? eventos : [{}],
+  nodes: { 'Configuración': [CFG2], 'Reglas de agenda': [reglas({ accion: 'disponibilidad', fecha, servicio }, CFG2)], 'Rango de búsqueda': [rango2(fecha, servicio)] },
+})[0].json.response;
+test('rango: servicio desconocido o ambiguo no consulta el calendario', () => {
+  const r = rango2('2026-10-16', 'uñas acrílicas');
+  assert.strictEqual(r.consultar, false);
+  assert(r.response.includes('Lifting de pestañas (40 min)'), r.response);
+  const amb = rango2('2026-10-16', 'micropigmentación');
+  assert(amb.response.includes('Micropigmentación de cejas; Micropigmentación de labios'), amb.response);
+  assert.strictEqual(rango2('2026-10-16', '').consultar, true);
+});
+test('horarios: servicio de 2 horas solo donde cabe', () => {
+  const t = libres2('2026-10-16', 'micropigmentación de cejas', [ev('a', '2026-10-16T09:00:00-05:00', '2026-10-16T10:00:00-05:00')]);
+  assert(t.includes('viernes 2026-10-16: 10:00, 14:00, 14:30, 15:00, 15:30, 16:00.'), t);
+  assert(t.includes('Micropigmentación de cejas (120 minutos)'), t);
+});
+test('horarios: servicio de 15 minutos usa la grilla de 30', () => {
+  const t = libres2('2026-10-16', 'depilación de cejas');
+  assert(t.includes('08:00, 08:30, 09:00, 09:30, 10:00, 10:30, 11:00, 11:30, 14:00'), t);
+});
+test('horarios: sin servicio avisa que debe volver a consultar', () => {
+  assert(libres2('2026-10-16', '').includes('vuelve a consultar con ese servicio'));
+});
+const validar2 = (extra) => run(`${AGENDA2}\n${C('validar_cita.js')}`, {
+  nodes: { 'Configuración': [CFG2], 'Reglas de agenda': [reglas({ accion: 'agendar', telefono: '573001234567', nombre_perfil: 'Ana', ...extra }, CFG2)] },
+})[0].json;
+test('validar: duración y nombre según el servicio', () => {
+  const v = validar2({ fecha: '2026-10-16', hora: '10:00', servicio: 'micropigmentacion de cejas' });
+  assert.strictEqual(v.valido, true);
+  assert.strictEqual(v.fin, '2026-10-16T12:00:00.000-05:00');
+  assert.strictEqual(v.servicio, 'Micropigmentación de cejas');
+  assert.strictEqual(v.fecha_texto, 'viernes 16 de octubre');
+  assert(/^10:00 a/.test(v.hora_texto), v.hora_texto);
+  assert.strictEqual(validar2({ fecha: '2026-10-16', hora: '11:30', servicio: 'Lifting de pestañas' }).valido, false);
+  assert(validar2({ fecha: '2026-10-16', hora: '10:30', servicio: 'Micropigmentación de labios' }).response.includes('no está en la agenda'));
+});
+test('validar: servicio desconocido o ambiguo', () => {
+  assert(validar2({ fecha: '2026-10-16', hora: '10:00', servicio: 'pedicure' }).response.includes('No identifiqué el servicio'));
+  const amb = validar2({ fecha: '2026-10-16', hora: '10:00', servicio: 'micropigmentación' }).response;
+  assert(amb.includes('Micropigmentación de cejas; Micropigmentación de labios') && !amb.includes('Lifting'), amb);
+});
+test('cita creada: mensaje de confirmación con los datos', () => {
+  const v = validar2({ fecha: '2026-10-16', hora: '15:00', servicio: 'Lifting de pestañas' });
+  const cfg = { ...CFG2, mensaje_confirmacion: '✨ ¡Hola! Tu cita quedó agendada. 🤍\n\n📅 Fecha: {fecha}\n⏰ Hora: {hora}\n💖 Servicio: {servicio}' };
+  const r = run(C('cita_creada.js'), { input: [{ id: 'ev1' }], nodes: { 'Configuración': [cfg], 'Validar cita': [v] } })[0].json.response;
+  assert(r.includes('ID de la cita: ev1'), r);
+  assert(r.includes('📅 Fecha: viernes 16 de octubre\n⏰ Hora: 3:00') && r.includes('💖 Servicio: Lifting de pestañas'), r);
+  const sin = run(C('cita_creada.js'), { input: [{ id: 'ev1' }], nodes: { 'Configuración': [CFG2], 'Validar cita': [v] } })[0].json.response;
+  assert(!sin.includes('exactamente'), sin);
+});
+test('contexto: lista de servicios, catálogo, tono y bienvenida', () => {
+  const cfg = { ...CFG2, catalogo: '✨ Lifting ✨ $50.000', tono: 'Habla en femenino.', mensaje_bienvenida: '✨ ¡Hola! Gracias por escribir.' };
+  const ctx = (nuevo) => run(C('preparar_contexto.js'), {
+    each: true, input: [{ success: true }],
+    nodes: { 'Configuración': [cfg], 'Leer mensaje': [{ telefono: '1', nombre: 'Ana', tipo: 'text', texto: 'hola', phone_number_id: '1' }], 'Registrar contacto': [{ es_nuevo: nuevo }] },
+  }).json;
+  const c = ctx(true);
+  assert(c.servicios_texto.startsWith('- Lifting de pestañas (40 min)\n- Micropigmentación de cejas (120 min)'), c.servicios_texto);
+  assert(c.catalogo_texto.includes('## Catálogo') && c.catalogo_texto.includes('$50.000'));
+  assert.strictEqual(c.tono_texto, ' Habla en femenino.');
+  assert(c.nota_cliente.includes('«✨ ¡Hola! Gracias por escribir.»') && c.nota_cliente.includes('https://x.co'), c.nota_cliente);
+  assert.strictEqual(ctx(false).nota_cliente, '');
+  const viejo = contexto({ telefono: '1', nombre: 'Ana', tipo: 'text', texto: 'hola', phone_number_id: '1' }, { success: true });
+  assert.strictEqual(viejo.servicios_texto, '- Consulta (cada cita dura 60 minutos)');
+});
+
+// ---------- Reglas de Valu Studio: anticipación en días, sin tope, recordatorio condicionado ----------
+const CFG_DIA = { ...CFG, anticipacion_dias: 1 };
+test('anticipación 1 día: hoy no se ofrece, se busca desde mañana', () => {
+  const reqHoy = req({ fecha: '2026-10-15' });
+  const r = run(C('rango_busqueda.js'), { nodes: { 'Configuración': [CFG_DIA], 'Reglas de agenda': [reqHoy] } })[0].json;
+  assert.strictEqual(r.desde.slice(0, 10), '2026-10-16');
+  assert(r.aviso.includes('mismo día'), r.aviso);
+  const t = run(`${AGENDA}\n${C('horarios_libres.js')}`, {
+    input: [{}], nodes: { 'Configuración': [CFG_DIA], 'Reglas de agenda': [reqHoy], 'Rango de búsqueda': [r] },
+  })[0].json.response;
+  assert(t.includes('viernes 2026-10-16: 08:00'), t);
+});
+test('anticipación 1 día: mañana temprano sí (aunque falten menos de 24 h)', () => {
+  const v = (extra) => run(`${AGENDA}\n${C('validar_cita.js')}`, {
+    nodes: { 'Configuración': [CFG_DIA], 'Reglas de agenda': [reglas({ accion: 'agendar', telefono: '573001234567', nombre_perfil: 'Ana', servicio: 'Consulta', ...extra })] },
+  })[0].json;
+  assert.strictEqual(v({ fecha: '2026-10-16', hora: '08:00' }).valido, true);
+  const hoy = v({ fecha: '2026-10-15', hora: '16:00' });
+  assert.strictEqual(hoy.valido, false);
+  assert(hoy.response.includes('un día de anticipación'), hoy.response);
+});
+test('max_citas_activas = 0: sin límite', () => {
+  const v = validar({ fecha: '2026-10-16', hora: '15:00' });
+  const muchas = ['20', '21', '22', '23', '26'].map((d, i) => mia(String(i), `2026-10-${d}T15:00:00-05:00`));
+  const d = run(C('decidir_cita.js'), {
+    input: muchas,
+    nodes: { 'Configuración': [{ ...CFG, max_citas_activas: 0 }], 'Validar cita': [v], 'Eventos en ese horario': [{}], 'Citas del cliente': muchas },
+  })[0].json;
+  assert.strictEqual(d.ok, true, d.response);
+});
+test('recordatorio solo si se agendó con más de 3 días', () => {
+  const cita = (id, creada) => ({ ...mia(id, '2026-10-16T15:00:00-05:00'), created: creada });
+  const r = run(C('preparar_recordatorios.js'), {
+    input: [cita('lejos', '2026-10-10T12:00:00.000Z'), cita('justo3', '2026-10-13T20:00:00.000Z'), cita('cerca', '2026-10-15T14:00:00.000Z'), mia('sinfecha', '2026-10-16T15:00:00-05:00')],
+    nodes: { 'Configuración': [{ ...CFG, recordatorio_anticipacion_dias: 3 }] },
+  });
+  assert.deepStrictEqual(r.map((x) => x.pairedItem.item), [0, 3]);
+  const todos = run(C('preparar_recordatorios.js'), {
+    input: [cita('cerca', '2026-10-15T14:00:00.000Z')], nodes: { 'Configuración': [CFG] },
+  });
+  assert.strictEqual(todos.length, 1);
+});
+
+pruebasYCloud().then(() => console.log(`\n${ok} pruebas OK`)).catch((e) => { console.error('✗ ycloud:', e.message); process.exit(1); });

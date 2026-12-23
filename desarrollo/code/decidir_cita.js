@@ -2,7 +2,8 @@
 // y sin pasar el máximo de citas activas por cliente.
 const cfg = $('Configuración').first().json;
 const v = $('Validar cita').first().json;
-const maxCitas = Number(cfg.max_citas_activas) || 3;
+// max_citas_activas: 0 = sin límite; vacío = 3.
+const maxCitas = cfg.max_citas_activas === '' || cfg.max_citas_activas == null ? 3 : Number(cfg.max_citas_activas);
 const salida = (json) => [{ json, pairedItem: { item: 0 } }];
 
 const reales = (items) => items.map((it) => it.json).filter((e) => e && e.id && e.status !== 'cancelled');
@@ -22,7 +23,7 @@ if (repetida) {
 if (enEseHorario.length) {
   return salida({ ok: false, response: `El horario del ${v.resumen} ya está ocupado. Consulta la disponibilidad y ofrece otra hora.` });
 }
-if (propias.length >= maxCitas) {
+if (maxCitas > 0 && propias.length >= maxCitas) {
   return salida({
     ok: false,
     response: `El cliente ya tiene ${propias.length} citas próximas (máximo ${maxCitas}). Debe cancelar una antes de agendar otra.`,

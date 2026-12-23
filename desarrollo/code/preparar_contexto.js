@@ -42,6 +42,30 @@ const horarioTexto = Object.keys(dias)
   .map((k) => `${dias[k]} ${(horario[k] || []).length ? horario[k].join(' y ') : 'cerrado'}`)
   .join('; ');
 
+// Servicios: lista con duración (formato nuevo) o texto libre (formato antiguo).
+let servicios = cfg.servicios;
+if (typeof servicios === 'string') {
+  try { servicios = JSON.parse(servicios); } catch (e) { /* texto libre */ }
+}
+const serviciosTexto = Array.isArray(servicios)
+  ? servicios.filter((x) => x && x.nombre).map((x) => `- ${x.nombre} (${x.duracion_min} min)`).join('\n')
+  : `- ${String(servicios || '').trim()} (cada cita dura ${cfg.duracion_min} minutos)`;
+
+const bienvenida = String(cfg.mensaje_bienvenida || '').trim();
+const catalogo = String(cfg.catalogo || '').trim();
+const tono = String(cfg.tono || '').trim();
+const politica = String(cfg.politica_datos_url || '').trim();
+
+// Indicación para el primer mensaje de cada cliente.
+let notaCliente = '';
+if (contacto.es_nuevo === true) {
+  notaCliente = bienvenida
+    ? ` (primera vez que escribe: empieza tu respuesta con este saludo, copiado tal cual: «${bienvenida}». `
+      + (politica ? `Debajo agrega en una línea: "Al continuar aceptas nuestra política de tratamiento de datos: ${politica}". ` : '')
+      + 'Si en su mensaje ya pidió algo concreto, atiéndelo después del saludo.)'
+    : ' (primera vez que escribe: salúdalo, preséntate en una frase y comparte el enlace de la política de datos)';
+}
+
 return {
   json: {
     texto,
@@ -55,7 +79,10 @@ return {
     horario_texto: horarioTexto + (cfg.cerrar_festivos === false ? '' : '; festivos cerrado'),
     negocio: cfg.negocio,
     asistente: cfg.asistente,
-    servicios: cfg.servicios,
+    servicios_texto: serviciosTexto,
+    catalogo_texto: catalogo ? `\n## Catálogo: descripciones, precios y recomendaciones\n${catalogo}\n` : '',
+    tono_texto: tono ? ` ${tono}` : '',
+    nota_cliente: notaCliente,
     direccion: cfg.direccion,
     info_extra: cfg.info_extra,
     politica_datos_url: cfg.politica_datos_url,

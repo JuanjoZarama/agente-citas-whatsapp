@@ -3,19 +3,51 @@
   "negocio": {
     "negocio": "Mi Negocio",
     "asistente": "Sofía",
-    "servicios": "Consulta general (60 min); Valoración (60 min)",
+    "_ayuda_servicios": "Lista de servicios con su duración en minutos (el bot calcula los horarios con ella). También acepta un texto simple; entonces todas las citas duran duracion_min.",
+    "servicios": [
+      {
+        "nombre": "Consulta general",
+        "duracion_min": 60
+      },
+      {
+        "nombre": "Valoración",
+        "duracion_min": 30
+      }
+    ],
     "direccion": "Calle 00 # 00-00, Pasto",
     "info_extra": "Pagos en efectivo o transferencia. Para cancelar, avisar con 2 horas de anticipación.",
+    "tono": "",
+    "_ayuda_mensajes": "Opcionales. mensaje_bienvenida: saludo para quien escribe por primera vez. mensaje_confirmacion: usa {fecha}, {hora} y {servicio}. catalogo: fichas de servicios con precios.",
+    "mensaje_bienvenida": "",
+    "mensaje_confirmacion": "",
+    "catalogo": "",
     "politica_datos_url": "https://tu-sitio.com/politica-de-datos",
     "zona_horaria": "America/Bogota",
     "_ayuda_horario": "1 = lunes ... 7 = domingo. Cada rango va como HH:MM-HH:MM. Lista vacía = cerrado.",
     "horario": {
-      "1": ["08:00-12:00", "14:00-18:00"],
-      "2": ["08:00-12:00", "14:00-18:00"],
-      "3": ["08:00-12:00", "14:00-18:00"],
-      "4": ["08:00-12:00", "14:00-18:00"],
-      "5": ["08:00-12:00", "14:00-18:00"],
-      "6": ["08:00-12:00"],
+      "1": [
+        "08:00-12:00",
+        "14:00-18:00"
+      ],
+      "2": [
+        "08:00-12:00",
+        "14:00-18:00"
+      ],
+      "3": [
+        "08:00-12:00",
+        "14:00-18:00"
+      ],
+      "4": [
+        "08:00-12:00",
+        "14:00-18:00"
+      ],
+      "5": [
+        "08:00-12:00",
+        "14:00-18:00"
+      ],
+      "6": [
+        "08:00-12:00"
+      ],
       "7": []
     },
     "duracion_min": 60,
@@ -24,9 +56,12 @@
     "dias_max": 30,
     "max_citas_activas": 3,
     "cerrar_festivos": true,
-    "hora_recordatorio": 18
+    "hora_recordatorio": 18,
+    "pausa_humana_horas": 6
   },
   "whatsapp": {
+    "_ayuda_canal": "canal: \"meta\" (API de Meta directa, llenas esta sección) o \"ycloud\" (socio oficial de Meta; permite usar el mismo número en la app WhatsApp Business; llenas la sección ycloud).",
+    "canal": "meta",
     "_ayuda": "Todo sale del panel de la app en developers.facebook.com y de Configuración del negocio (usuario del sistema).",
     "token_permanente": "",
     "waba_id": "",
@@ -34,11 +69,17 @@
     "app_id": "",
     "app_secret": ""
   },
+  "ycloud": {
+    "_ayuda": "Solo si whatsapp.canal es \"ycloud\". api_key: YCloud > Developers > API Keys. numero: el del negocio con indicativo. webhook_secret lo llena: bash ycloud.sh webhook",
+    "api_key": "",
+    "numero": "",
+    "webhook_secret": ""
+  },
   "google": {
     "_ayuda": "Client ID y secret del cliente OAuth web. calendar_id: 'primary' o el ID del calendario de citas.",
     "client_id": "",
     "client_secret": "",
-    "calendar_id": "primary"
+    "calendar_id": ""
   },
   "ia": {
     "_ayuda": "proveedor: gemini (gratis con límites, clave en aistudio.google.com/apikey) u openai (de pago, clave sk-...). Solo llena la clave del proveedor elegido.",

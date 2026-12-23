@@ -9,6 +9,7 @@ $input.all().forEach((item, i) => {
   let tipo = msg.type;
   let texto = '';
   let media_id = null;
+  let media_mime = null;
   if (tipo === 'text') {
     texto = (msg.text && msg.text.body) || '';
   } else if (tipo === 'button') {
@@ -21,15 +22,20 @@ $input.all().forEach((item, i) => {
     tipo = 'text';
   } else if (tipo === 'audio') {
     media_id = (msg.audio && msg.audio.id) || null;
+    media_mime = (msg.audio && msg.audio.mime_type) || null;
   }
   salida.push({
     json: {
-      telefono: String(msg.from || '').replace(/\D/g, ''),
+      // Quien escribe: su número o, si usa nombre de usuario de WhatsApp y Meta no envía el número,
+      // su identificador de usuario (BSUID, ej. "CO.1234..."). Se usa como clave del cliente en todo el flujo.
+      telefono: String(msg.from || '').replace(/\D/g, '')
+        || String(msg.from_user_id || contacto.user_id || '').trim(),
       nombre: (contacto.profile && contacto.profile.name) || '',
       message_id: msg.id,
       tipo,
       texto: String(texto).trim(),
       media_id,
+      media_mime,
       phone_number_id: (v.metadata && v.metadata.phone_number_id) || '',
     },
     pairedItem: { item: i },

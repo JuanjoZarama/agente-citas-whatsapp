@@ -16,15 +16,21 @@ Cliente:  🎤 (nota de voz) "¿Qué citas tengo?"
 Agente:   Tienes una *consulta general* programada para el *martes 20 de octubre a las 5:00 p. m.*
 ```
 
+<!-- Agrega una captura en docs/demo.png y descomenta la línea:
+![Conversación de ejemplo](docs/demo.png)
+-->
+
 ## Qué hace
 
 - **Agenda en lenguaje natural:** entiende "mañana en la tarde" o "el viernes", ofrece solo horarios realmente libres y confirma antes de crear la cita.
 - **Consulta y cancela:** el cliente ve sus citas y cancela o reprograma sin dar IDs. Solo puede tocar las citas creadas desde su propio número.
 - **Notas de voz:** las transcribe y las responde como si fueran texto.
 - **Recordatorios automáticos:** cada día envía la plantilla `recordatorio_cita` a quienes tienen cita al día siguiente.
-- **Reglas del negocio en código:** horario por día, duración, anticipación mínima, máximo de citas por cliente, días hacia adelante y **festivos de Colombia** (Ley Emiliani y Pascua calculados).
+- **Catálogo y duración por servicio:** cada servicio tiene su propia duración (de 15 minutos a 2 horas) y el bot calcula los horarios con ella; comparte la ficha, precios y recomendaciones del servicio que pregunten, y usa los mensajes de bienvenida y confirmación del negocio.
+- **Reglas del negocio en código:** horario por día, anticipación mínima, máximo de citas por cliente, días hacia adelante y **festivos de Colombia** (Ley Emiliani y Pascua calculados).
 - **Memoria por cliente:** recuerda la conversación y saluda distinto a quien escribe por primera vez (con enlace a la política de datos).
 - **Robustez:** descarta mensajes duplicados de Meta, permite pausar el bot por cliente (atención humana) y maneja errores de herramientas sin inventar respuestas.
+- **Dos canales de WhatsApp:** la API de Meta directa o [YCloud](https://www.ycloud.com) (socio oficial de Meta). Con YCloud el negocio puede seguir usando su app WhatsApp Business en el mismo número: cuando la dueña responde desde su celular, el bot se pausa con esa clienta por unas horas. Los mensajes de YCloud se verifican con su firma HMAC.
 - **Dos proveedores de IA:** Gemini (con plan gratuito) u OpenAI, eligiendo con una línea de configuración.
 
 ## Arquitectura
@@ -53,7 +59,7 @@ flowchart LR
 
 - **El modelo conversa; el código decide.** Toda la lógica de horarios, festivos, permisos y choques de agenda está en nodos Code con pruebas. Al modelo solo le llega un texto corto como "libres: 8:00, 9:00…" o "ese horario ya está ocupado". Eso evita citas inventadas y permite usar un modelo pequeño y barato.
 - **Herramientas en el mismo workflow.** El agente llama al propio workflow con una `accion`, así todo se importa y versiona como un único archivo.
-- **Workflow generado, no editado a mano.** `desarrollo/build.js` produce el JSON de n8n a partir de los archivos `code/*.js`, que tienen pruebas propias (29 casos).
+- **Workflow generado, no editado a mano.** `desarrollo/build.js` produce el JSON de n8n a partir de los archivos `code/*.js`, que tienen pruebas propias (46 casos).
 - **Instalación sin clics.** Las credenciales se importan con IDs fijos, así cada nodo queda conectado sin configurarlo en la interfaz. Reimportar conserva la sesión de Google ya autorizada.
 - **Seguridad por defecto.** El editor de n8n solo escucha en `localhost`. El túnel público solo deja pasar `/webhook*` (política de tráfico de ngrok). Las claves viven en un único `configuracion.json` con permisos `600` y fuera del repositorio.
 
@@ -104,6 +110,7 @@ En n8n (`http://localhost:5678`): conecta la credencial **Google Calendar (citas
 
 | Comando | Para qué |
 |---|---|
+| `bash ycloud.sh webhook` | Crea el webhook de YCloud y guarda su secreto (canal YCloud) |
 | `bash meta.sh cuentas` | Lista cuentas y números de WhatsApp con sus IDs |
 | `bash meta.sh usar <waba_id> <phone_number_id>` | Cambia el número que usa el bot |
 | `bash meta.sh plantillas` | Estado de aprobación de las plantillas |
@@ -131,7 +138,7 @@ En n8n (`http://localhost:5678`): conecta la credencial **Google Calendar (citas
 ```bash
 cd desarrollo
 npm install
-npm test        # 29 pruebas de la lógica de agenda, festivos, contexto y transcripción
+npm test        # 46 pruebas: agenda, duración por servicio, festivos, contexto y transcripción
 npm run build   # regenera workflow/*.json desde code/*.js
 ```
 
