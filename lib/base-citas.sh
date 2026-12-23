@@ -20,5 +20,7 @@ CREATE TABLE IF NOT EXISTS contactos (
   creado_en      TIMESTAMPTZ NOT NULL DEFAULT now(),
   actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Pausa temporal del bot cuando la dueña responde desde su app (coexistencia).
+ALTER TABLE contactos ADD COLUMN IF NOT EXISTS pausado_hasta TIMESTAMPTZ;
 SQL
 echo "Base 'citas' y tabla 'contactos' listas."

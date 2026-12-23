@@ -6,7 +6,8 @@ Genera en la carpeta de salida:
   - workflow.json: el workflow con el nodo Configuración ya lleno
 
 Uso: python3 lib/preparar.py configuracion.json workflow <carpeta_salida>
-  (con la carpeta workflow elige el archivo según ia.proveedor: gemini u openai)
+  (con la carpeta workflow elige el archivo según ia.proveedor (gemini/openai)
+   y whatsapp.canal (meta/ycloud))
 Lee POSTGRES_USER y POSTGRES_PASSWORD del entorno (el archivo .env).
 """
 import json
@@ -22,8 +23,20 @@ IDS = {
     "openAiApi": ("citasOpenAi00001", "OpenAI (citas)"),
     "googlePalmApi": ("citasGemini00001", "Google Gemini (citas)"),
     "postgres": ("citasPostgres001", "Postgres (citas)"),
+    "httpHeaderAuth": ("citasYCloud00001", "YCloud (citas)"),
 }
 WORKFLOWS = {"gemini": "agente-citas-whatsapp.json", "openai": "agente-citas-whatsapp-openai.json"}
+CANALES = ("meta", "ycloud")
+
+
+def canal_whatsapp(cfg):
+    """meta (API de Meta directa, por defecto) o ycloud (socio oficial de Meta)."""
+    return limpio(cfg.get("whatsapp", {}).get("canal")).lower() or "meta"
+
+
+def nombre_workflow(proveedor, canal):
+    base = WORKFLOWS[proveedor]
+    return base if canal == "meta" else base.replace(".json", "-ycloud.json")
 RANGO = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -37,9 +50,29 @@ def limpio(valor):
 
 
 def validar_negocio(neg, errores):
-    for campo in ("negocio", "asistente", "servicios"):
+    for campo in ("negocio", "asistente"):
         if not limpio(neg.get(campo)):
             errores.append(f"negocio.{campo} está vacío")
+    servicios = neg.get("servicios")
+    if isinstance(servicios, list):
+        if not servicios:
+            errores.append("negocio.servicios está vacío")
+        nombres = set()
+        for i, srv in enumerate(servicios, 1):
+            nombre = limpio(srv.get("nombre")) if isinstance(srv, dict) else ""
+            duracion = srv.get("duracion_min") if isinstance(srv, dict) else None
+            if not nombre:
+                errores.append(f"negocio.servicios #{i}: falta el nombre")
+            elif nombre.lower() in nombres:
+                errores.append(f"negocio.servicios: '{nombre}' está repetido")
+            nombres.add(nombre.lower())
+            if not isinstance(duracion, int) or isinstance(duracion, bool) or duracion < 5:
+                errores.append(f"negocio.servicios #{i} ({nombre or '?'}): duracion_min debe ser un entero de 5 o más")
+    elif not limpio(servicios):
+        errores.append("negocio.servicios está vacío")
+    for campo in ("catalogo", "mensaje_bienvenida", "mensaje_confirmacion", "tono"):
+        if neg.get(campo) is not None and not isinstance(neg.get(campo), str):
+            errores.append(f"negocio.{campo} debe ser texto")
     zona = limpio(neg.get("zona_horaria")) or "America/Bogota"
     try:
         ZoneInfo(zona)
@@ -59,9 +92,12 @@ def validar_negocio(neg, errores):
                     errores.append(f"negocio.horario.{dia}: '{r}' debe tener la forma HH:MM-HH:MM")
                 elif r[:5] >= r[6:]:
                     errores.append(f"negocio.horario.{dia}: en '{r}' la hora final debe ser mayor que la inicial")
-    minimos = {"duracion_min": 5, "intervalo_min": 5, "anticipacion_min": 0, "dias_max": 1, "max_citas_activas": 1}
+    # max_citas_activas = 0: sin límite. anticipacion_dias y recordatorio_anticipacion_dias son opcionales (0 por defecto).
+    minimos = {"duracion_min": 5, "intervalo_min": 5, "anticipacion_min": 0, "dias_max": 1, "max_citas_activas": 0,
+               "anticipacion_dias": 0, "recordatorio_anticipacion_dias": 0}
+    opcionales = {"anticipacion_dias": 0, "recordatorio_anticipacion_dias": 0}
     for campo, minimo in minimos.items():
-        valor = neg.get(campo)
+        valor = neg.get(campo, opcionales.get(campo))
         if not isinstance(valor, int) or isinstance(valor, bool) or valor < minimo:
             errores.append(f"negocio.{campo} debe ser un número entero mayor o igual a {minimo}")
     hora = neg.get("hora_recordatorio", 18)
@@ -90,6 +126,22 @@ def credenciales(cfg, errores, avisos):
         cid, nombre = IDS[tipo]
         salida.append({"id": cid, "name": nombre, "type": tipo, "data": datos})
 
+    canal = canal_whatsapp(cfg)
+    if canal not in CANALES:
+        errores.append("whatsapp.canal debe ser meta o ycloud")
+    if canal == "ycloud":
+        yc = cfg.get("ycloud", {})
+        clave_yc, numero = limpio(yc.get("api_key")), re.sub(r"\D", "", limpio(yc.get("numero")))
+        if clave_yc:
+            agregar("httpHeaderAuth", {"name": "X-API-Key", "value": clave_yc})
+        else:
+            avisos.append("YCloud: falta ycloud.api_key; el bot no podrá responder")
+        if len(numero) < 10:
+            errores.append("ycloud.numero debe ser el número del negocio con indicativo, por ejemplo +573001234567")
+        if not limpio(yc.get("webhook_secret")):
+            avisos.append("YCloud: falta ycloud.webhook_secret; crea el webhook con: bash ycloud.sh webhook <url>")
+        return completar_credenciales(cfg, errores, avisos, agregar, salida)
+
     token, waba = limpio(wa.get("token_permanente")), limpio(wa.get("waba_id"))
     app_id, app_secret = limpio(wa.get("app_id")), limpio(wa.get("app_secret"))
     telefono = limpio(wa.get("phone_number_id"))
@@ -109,7 +161,11 @@ def credenciales(cfg, errores, avisos):
         errores.append("whatsapp.phone_number_id debe tener solo números (no es el número de teléfono)")
     elif not telefono:
         avisos.append("whatsapp.phone_number_id vacío: los recordatorios no saldrán hasta llenarlo")
+    return completar_credenciales(cfg, errores, avisos, agregar, salida)
 
+
+def completar_credenciales(cfg, errores, avisos, agregar, salida):
+    go = cfg.get("google", {})
     client_id, client_secret = limpio(go.get("client_id")), limpio(go.get("client_secret"))
     if client_id and client_secret:
         if not client_id.endswith(".apps.googleusercontent.com"):
@@ -118,6 +174,10 @@ def credenciales(cfg, errores, avisos):
     else:
         avisos.append("Google Calendar: falta client_id o client_secret; no se importa todavía")
 
+    calendario = limpio(go.get("calendar_id")) or "primary"
+    if "@" not in calendario:
+        errores.append("google.calendar_id debe ser el correo del Gmail conectado (su calendario principal) "
+                       "o el ID de un calendario (termina en @group.calendar.google.com); n8n no acepta 'primary'")
     proveedor, clave = proveedor_ia(cfg)
     if proveedor not in WORKFLOWS:
         errores.append("ia.proveedor debe ser gemini u openai")
@@ -146,7 +206,12 @@ def llenar_workflow(wf, cfg):
     valores = {
         "negocio": limpio(neg.get("negocio")),
         "asistente": limpio(neg.get("asistente")),
-        "servicios": limpio(neg.get("servicios")),
+        "servicios": json.dumps(neg.get("servicios"), ensure_ascii=False)
+        if isinstance(neg.get("servicios"), list) else limpio(neg.get("servicios")),
+        "catalogo": limpio(neg.get("catalogo")),
+        "mensaje_bienvenida": limpio(neg.get("mensaje_bienvenida")),
+        "mensaje_confirmacion": limpio(neg.get("mensaje_confirmacion")),
+        "tono": limpio(neg.get("tono")),
         "direccion": limpio(neg.get("direccion")),
         "info_extra": limpio(neg.get("info_extra")),
         "politica_datos_url": limpio(neg.get("politica_datos_url")),
@@ -157,11 +222,18 @@ def llenar_workflow(wf, cfg):
         "anticipacion_min": neg.get("anticipacion_min"),
         "dias_max": neg.get("dias_max"),
         "max_citas_activas": neg.get("max_citas_activas"),
+        "anticipacion_dias": neg.get("anticipacion_dias", 0),
+        "recordatorio_anticipacion_dias": neg.get("recordatorio_anticipacion_dias", 0),
         "cerrar_festivos": neg.get("cerrar_festivos", True),
         "calendar_id": limpio(go.get("calendar_id")) or "primary",
     }
     if limpio(wa.get("phone_number_id")):
         valores["phone_number_id"] = limpio(wa.get("phone_number_id"))
+    yc = cfg.get("ycloud", {})
+    if canal_whatsapp(cfg) == "ycloud":
+        valores["numero_whatsapp"] = "+" + re.sub(r"\D", "", limpio(yc.get("numero")))
+        valores["ycloud_webhook_secret"] = limpio(yc.get("webhook_secret"))
+    valores["pausa_humana_horas"] = neg.get("pausa_humana_horas", 6)
     nodos = {n["name"]: n for n in wf["nodes"]}
     if "Configuración" not in nodos or "Recordatorio diario" not in nodos:
         fallar("el workflow no tiene los nodos Configuración y Recordatorio diario")
@@ -182,11 +254,13 @@ def main():
             cfg = json.load(f)
     except json.JSONDecodeError as e:
         fallar(f"configuracion.json no es un JSON válido (línea {e.lineno}, columna {e.colno}): {e.msg}")
-    proveedor = proveedor_ia(cfg)[0]
+    proveedor, canal = proveedor_ia(cfg)[0], canal_whatsapp(cfg)
     if os.path.isdir(ruta_wf):
         if proveedor not in WORKFLOWS:
             fallar("ia.proveedor debe ser gemini u openai")
-        ruta_wf = os.path.join(ruta_wf, WORKFLOWS[proveedor])
+        if canal not in CANALES:
+            fallar("whatsapp.canal debe ser meta o ycloud")
+        ruta_wf = os.path.join(ruta_wf, nombre_workflow(proveedor, canal))
     with open(ruta_wf, encoding="utf-8") as f:
         wf = json.load(f)
 
@@ -202,7 +276,7 @@ def main():
     with open(os.path.join(salida, "workflow.json"), "w", encoding="utf-8") as f:
         json.dump(wf, f, ensure_ascii=False, indent=2)
 
-    print(f"Proveedor de IA: {proveedor} ({os.path.basename(ruta_wf)})")
+    print(f"Proveedor de IA: {proveedor} · canal de WhatsApp: {canal} ({os.path.basename(ruta_wf)})")
     print("Credenciales listas: " + ", ".join(c["name"] for c in creds))
     for aviso in avisos:
         print(f"AVISO: {aviso}")

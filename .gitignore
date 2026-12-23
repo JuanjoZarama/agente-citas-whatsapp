@@ -1,5 +1,7 @@
 # Claves y datos: nunca al repositorio
 configuracion.json
+configuracion.*.json
+!configuracion.plantilla.json
 .env
 .env.*
 *.dump

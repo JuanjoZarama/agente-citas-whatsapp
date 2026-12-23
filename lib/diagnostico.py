@@ -83,7 +83,8 @@ def main():
                         j = item.get("json", {})
                         clave = "output" if "output" in j else "texto" if "texto" in j else None
                         if clave:
-                            print(f"  · {nodo}: {corto(j[clave])}")
+                            quien = f" ({j['telefono'] or 'SIN IDENTIFICADOR'})" if nodo == "Leer mensaje" and "telefono" in j else ""
+                            print(f"  · {nodo}{quien}: {corto(j[clave])}")
 
 
 if __name__ == "__main__":

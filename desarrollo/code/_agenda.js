@@ -2,10 +2,22 @@
 const cfg = $('Configuración').first().json;
 const req = $('Reglas de agenda').first().json;
 const zona = cfg.zona_horaria || 'America/Bogota';
+const etiquetaCorta = (d) => `${d.setLocale('es').toFormat('cccc')} ${d.toISODate()}`;
 const ahora = DateTime.now().setZone(zona);
-const duracion = Number(cfg.duracion_min) || 60;
+// La duración depende del servicio pedido; sin servicio (o sin lista) se usa duracion_min.
+const servicioPedido = resolverServicio(req.servicio).servicio;
+const duracion = (servicioPedido && servicioPedido.duracion) || Number(cfg.duracion_min) || 60;
 const paso = Number(cfg.intervalo_min) || duracion;
 const anticipacion = Number(cfg.anticipacion_min) || 0;
+// anticipacion_dias: 1 = se agenda desde mañana (no el mismo día); 0 = solo cuenta anticipacion_min.
+const anticipacionDias = Number(cfg.anticipacion_dias) || 0;
+const minimoAgenda = DateTime.max(
+  ahora.plus({ minutes: anticipacion }),
+  ahora.startOf('day').plus({ days: anticipacionDias }),
+);
+const textoAnticipacion = anticipacionDias > 0
+  ? `Se agenda con mínimo ${anticipacionDias === 1 ? 'un día' : `${anticipacionDias} días`} de anticipación (desde el ${etiquetaCorta(minimoAgenda)})`
+  : `Se agenda con mínimo ${anticipacion} minutos de anticipación`;
 const diasMax = Number(cfg.dias_max) || 30;
 const horario = typeof cfg.horario === 'string' ? JSON.parse(cfg.horario) : (cfg.horario || {});
 const festivos = new Set(req.festivos || []);

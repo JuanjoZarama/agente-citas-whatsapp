@@ -5,6 +5,8 @@
 #   cuentas                   Lista las cuentas de WhatsApp (WABA) y números a los que llega el token
 #   usar <WABA_ID> <PHONE_ID> Guarda esa cuenta y ese número en configuracion.json
 #   numeros                   Lista los números de la cuenta y su phone_number_id
+#   webhook                   Muestra a qué dirección envía Meta los mensajes de la app
+#   borrar-webhook            Borra esa dirección (luego pulsa Publish en n8n para registrarla de nuevo)
 #   registrar <PIN>           Registra el número en la Cloud API (PIN nuevo de 6 dígitos)
 #   suscribir                 Conecta la app a la cuenta de WhatsApp para recibir mensajes
 #   plantilla                 Crea la plantilla recordatorio_cita (categoría Utilidad)
@@ -166,6 +168,36 @@ PY
   echo "Guardado. Sigue con: bash meta.sh registrar <PIN>, suscribir y plantilla."
 }
 
+# Las suscripciones de webhook son de la app: usan el token de app (APP_ID|APP_SECRET).
+cmd_webhook() {
+  requiere APP_ID:app_id APP_SECRET:app_secret
+  if [ "${META_DRY_RUN:-}" = "1" ]; then echo "GET $API/$APP_ID/subscriptions"; return 0; fi
+  curl -sS --max-time 30 "$API/$APP_ID/subscriptions?access_token=${APP_ID}%7C${APP_SECRET}" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    print("Respuesta inesperada de Meta (revisa la conexión)."); sys.exit(1)
+if "error" in d:
+    print("Error de Meta:", d["error"].get("message")); sys.exit(1)
+subs = [x for x in d.get("data", []) if x.get("object") == "whatsapp_business_account"]
+if not subs:
+    print("La app no tiene webhook de WhatsApp. Pulsa Publish en n8n para registrarlo.")
+for x in subs:
+    print("Dirección:", x.get("callback_url"))
+    print("Activo:", "sí" if x.get("active") else "no")
+    print("Campos:", ", ".join(f.get("name", "") for f in x.get("fields", [])))
+'
+}
+
+cmd_borrar_webhook() {
+  requiere APP_ID:app_id APP_SECRET:app_secret
+  if [ "${META_DRY_RUN:-}" = "1" ]; then echo "DELETE $API/$APP_ID/subscriptions?object=whatsapp_business_account"; return 0; fi
+  curl -sS --max-time 30 -X DELETE \
+    "$API/$APP_ID/subscriptions?object=whatsapp_business_account&access_token=${APP_ID}%7C${APP_SECRET}" | mostrar
+  echo "Listo. Ahora abre el workflow en n8n y pulsa Publish para registrar la dirección actual."
+}
+
 cmd_numeros() {
   requiere TOKEN:token_permanente WABA:waba_id
   llamar GET "$API/$WABA/phone_numbers?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status,platform_type"
@@ -255,6 +287,8 @@ case "$COMANDO" in
   cuentas) cmd_cuentas ;;
   usar) cmd_usar "${1:-}" "${2:-}" ;;
   numeros) cmd_numeros ;;
+  webhook) cmd_webhook ;;
+  borrar-webhook) cmd_borrar_webhook ;;
   registrar) cmd_registrar "${1:-}" ;;
   suscribir) cmd_suscribir ;;
   plantilla) cmd_plantilla ;;
@@ -262,5 +296,5 @@ case "$COMANDO" in
   # El número puede venir con espacios: "+57 300 123 4567"
   prueba) cmd_prueba "$*" ;;
   prueba-recordatorio) cmd_prueba_recordatorio "$*" ;;
-  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
